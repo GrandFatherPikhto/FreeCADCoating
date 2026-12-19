@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+.check/
+probe/out/
+*.FCStd1
+*.FCBak
+techdocs/

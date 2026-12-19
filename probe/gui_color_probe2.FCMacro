@@ -1,0 +1,58 @@
+"""Проверка экспортёров STEP и цветов: Import против ImportGui."""
+
+from pathlib import Path
+from PySide import QtCore
+import FreeCAD as App
+import FreeCADGui as Gui
+
+root = Path("d:/Projects/Python/FreeCAD/FreeCADCoating")
+out_path = root / "probe" / "out" / "color2.txt"
+
+
+def run():
+    out = out_path.open("w", encoding="utf8")
+    try:
+        import Part
+        import Import
+
+        doc = App.newDocument("ColorProbe2")
+        obj = doc.addObject("Part::Feature", "Box")
+        obj.Shape = Part.makeBox(2, 3, 4)
+        obj.ViewObject.ShapeColor = (0.8, 0.12, 0.08)
+        out.write("Import functions: %s\n" % [name for name in dir(Import) if not name.startswith("_")])
+        try:
+            import ImportGui
+
+            out.write("ImportGui functions: %s\n" % [name for name in dir(ImportGui) if not name.startswith("_")])
+        except Exception as exc:  # noqa: BLE001
+            out.write("ImportGui unavailable: %s\n" % exc)
+        exporters = [
+            ("Import.export", lambda path: Import.export([obj], str(path))),
+        ]
+        try:
+            import ImportGui
+
+            exporters.append(("ImportGui.export", lambda path: ImportGui.export([obj], str(path))))
+        except Exception:  # noqa: BLE001
+            pass
+        for name, action in exporters:
+            path = root / "probe" / "out" / ("probe_%s.step" % name.replace(".", "_"))
+            try:
+                action(path)
+                text = path.read_text(encoding="utf8", errors="replace")
+                out.write("%s: size=%d COLOUR_RGB=%d STYLED_ITEM=%d\n" % (
+                    name, len(text), text.count("COLOUR_RGB"), text.count("STYLED_ITEM")))
+            except Exception as exc:  # noqa: BLE001
+                out.write("%s FAIL %s: %s\n" % (name, type(exc).__name__, exc))
+    except Exception:  # noqa: BLE001
+        import traceback
+
+        traceback.print_exc(file=out)
+    finally:
+        out.close()
+        if App.listDocuments():
+            App.closeDocument(App.listDocuments()[0])
+        Gui.getMainWindow().close()
+
+
+QtCore.QTimer.singleShot(1200, run)

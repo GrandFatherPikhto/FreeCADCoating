@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+    <name>FreeCADCoating</name>
+    <version>0.1.0</version>
+    <date>2026-12-19</date>
+    <description>Оливка: параметрическое покрытие корпуса электронного компонента смолой с наплывами на металлических выводах. Точное BRep-представление для просмотра, экспорта STEP и KiCad.</description>
+    <icon>Resources/icons/Coating.svg</icon>
+    <maintainer email="owner@example.invalid">Владелец FreeCADCoating — уточнить перед публикацией</maintainer>
+    <author>FreeCADCoating — уточнить перед публикацией</author>
+    <tag>Part</tag>
+    <tag>Coating</tag>
+    <tag>Resin</tag>
+    <tag>STEP</tag>
+    <freecadmin>26.3.0</freecadmin>
+    <content>
+        <other>
+            <name>Оливка</name>
+            <subdirectory>./</subdirectory>
+        </other>
+    </content>
+</package>

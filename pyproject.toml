@@ -1,0 +1,19 @@
+[project]
+name = "FreeCADCoating"
+version = "0.1.0"
+description = "Параметрическая обливка электронных компонентов смолой: точное BRep-представление для FreeCAD и STEP"
+requires-python = ">=3.13"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["ruff"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+extend-exclude = [".venv", ".check", "probe", "techdocs"]
+
+[tool.ruff.lint]
+# I (isort) отключён: в скриптах FreeCAD импорт FreeCAD обязан идти первым,
+# потому что он очищает уже импортированные глобальные имена модуля.
+select = ["E", "F", "W"]

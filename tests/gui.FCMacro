@@ -1,0 +1,258 @@
+"""GUI-сценарий FreeCADCoating: панель, предпросмотр, Undo/Redo, STEP и цвет."""
+
+import os
+import sys
+import traceback
+from pathlib import Path
+
+from PySide import QtCore, QtWidgets
+import FreeCAD as App
+import FreeCADGui as Gui
+
+root = Path(os.environ["COATING_TEST"])
+log = root / ".check" / "gui.txt"
+sys.path.insert(0, str(root))
+sys.path.insert(0, str(root / "tests"))
+
+work = root / ".check"
+work.mkdir(parents=True, exist_ok=True)
+
+
+def build_document(name):
+    import Part
+    import generators as gen
+
+    doc = App.newDocument(name)
+    core_shape, leads = gen.sample_b()
+    core = doc.addObject("Part::Feature", "Core")
+    core.Label = "Корпус B"
+    core.Shape = core_shape
+    lead_objs = []
+    for index, (label, shape) in enumerate(leads, 1):
+        item = doc.addObject("Part::Feature", f"Lead{index}")
+        item.Label = label
+        item.Shape = shape
+        lead_objs.append(item)
+    doc.recompute()
+    view = Gui.activeDocument().activeView()
+    view.viewAxonometric()
+    view.fitAll()
+    return doc, core, lead_objs
+
+
+def check(out):
+    import Part
+    from coating import export, feature
+    from coating.gui import command, task_panel
+
+    print("команд:", Gui.listCommands().count("FreeCADCoating_Create"), file=out, flush=True)
+    assert Gui.listCommands().count("FreeCADCoating_Create") == 1
+    command.register()
+    Gui.activateWorkbench("PartWorkbench")
+    Gui.updateGui()
+    bar = Gui.getMainWindow().findChild(QtWidgets.QToolBar, "CoatingToolbar")
+    assert bar is not None and not bar.isHidden(), "Нет панели на Part"
+    Gui.activateWorkbench("PartDesignWorkbench")
+    Gui.updateGui()
+    assert bar.isHidden(), "Панель видна вне Part"
+    Gui.activateWorkbench("PartWorkbench")
+    Gui.updateGui()
+    bars = Gui.getMainWindow().findChildren(QtWidgets.QToolBar, "CoatingToolbar")
+    assert len(bars) == 1 and len(bars[0].actions()) == 1
+    print("панель Part: ок", file=out, flush=True)
+
+    doc, core, leads = build_document("GuiTest")
+    try:
+        panels = []
+
+        class Capture(task_panel.Panel):
+            def __init__(self, *args):
+                super().__init__(*args)
+                panels.append(self)
+
+        task_panel.Panel = Capture
+        Gui.Selection.clearSelection()
+        for item in [core] + leads:
+            Gui.Selection.addSelection(item)
+        bars[0].actions()[0].trigger()
+        Gui.updateGui()
+        panel = panels[-1]
+        assert panel.params, panel.message.text()
+        roles = {item.Label: combo.currentData() for item, combo in panel.role_rows.values()}
+        print("роли:", roles, file=out)
+        assert roles["Корпус B"] == task_panel.ROLE_CORE
+        assert roles[leads[0].Label] == task_panel.ROLE_LEAD
+        assert panel.node is not None
+        print("габариты:", panel.body_label.text(), "|", panel.full_label.text(), file=out)
+        assert "→" in panel.body_label.text() and "С выводами" in panel.full_label.text()
+
+        # Режим сердцевины и обратно
+        panel.mode.setCurrentIndex(panel.mode.findData("BareCore"))
+        panel.update()
+        assert panel.params and panel.params["mode"] == "BareCore", panel.message.text()
+        assert panel.thickness.isEnabled()
+        print("BareCore:", panel.message.text(), file=out)
+        panel.mode.setCurrentIndex(panel.mode.findData("FinishedEnvelope"))
+        panel.update()
+        assert panel.params and not panel.thickness.isEnabled()
+        assert panel.node is not None
+
+        # Диагностика и запрет ОК
+        panel.radius.setText("0.3 mm")
+        panel.update()
+        Gui.updateGui()
+        print("диагностика:", panel.message.text(), file=out)
+        assert panel.params is None
+        assert panel.node is not None, "Проблемная область не подсвечена"
+        assert "MeniscusRadius" in panel.message.text()
+        buttons = Gui.getMainWindow().findChildren(QtWidgets.QDialogButtonBox)
+        assert any(
+            box.button(QtWidgets.QDialogButtonBox.Ok)
+            and not box.button(QtWidgets.QDialogButtonBox.Ok).isEnabled()
+            for box in buttons
+        )
+        panel.radius.setText("1.2 mm")
+        panel.update()
+        assert panel.params, panel.message.text()
+
+        # ОК создаёт объект вне Body
+        assert panel.accept(), panel.message.text()
+        Gui.updateGui()
+        obj = doc.getObject("Coating")
+        assert obj is not None and obj.TypeId == "Part::FeaturePython"
+        assert obj.getParentGeoFeatureGroup() is None
+        assert obj.Shape.isValid() and abs(obj.Shape.Volume - 1.426182) < 1e-3
+        print("создано:", obj.Label, round(obj.Shape.Volume, 6), obj.Diagnostic, file=out, flush=True)
+        assert not Gui.Selection.getSelection()
+        shots = root / "probe" / "out"
+        shots.mkdir(parents=True, exist_ok=True)
+        view = Gui.activeDocument().activeView()
+        view.viewAxonometric()
+        view.fitAll()
+        Gui.updateGui()
+        view.saveImage(str(shots / "gui-iso.png"), 640, 480, "White")
+        view.viewFront()
+        view.fitAll()
+        Gui.updateGui()
+        view.saveImage(str(shots / "gui-front.png"), 640, 480, "White")
+        view.viewRight()
+        view.fitAll()
+        Gui.updateGui()
+        view.saveImage(str(shots / "gui-end.png"), 640, 480, "White")
+        view.viewAxonometric()
+        view.fitAll()
+        Gui.updateGui()
+
+        # Undo/Redo создания
+        assert doc.UndoCount >= 1
+        doc.undo()
+        doc.recompute()
+        assert doc.getObject("Coating") is None
+        doc.redo()
+        doc.recompute()
+        obj = doc.getObject("Coating")
+        assert obj is not None and obj.Shape.isValid()
+        print("undo/redo: ок", file=out, flush=True)
+
+        # Повторное открытие двойным щелчком
+        assert obj.ViewObject.Proxy.doubleClicked(obj.ViewObject)
+        Gui.updateGui()
+        edit = panels[-1]
+        assert edit is not panel and edit.params, edit.message.text()
+        assert edit.obj is obj
+        edit.wetting.setText("2 mm")
+        assert edit.update() and edit.params["wetting"] == 2.0, edit.message.text()
+        before = obj.WettingLength.Value
+        undo_before = doc.UndoCount
+        edit.reject()
+        assert edit.node is None and obj.WettingLength.Value == before
+        assert doc.UndoCount == undo_before
+        assert not Gui.Control.activeDialog()
+        print("отмена редактирования: ок", file=out, flush=True)
+
+        # Принятие редактирования одним шагом
+        obj.ViewObject.Proxy.doubleClicked(obj.ViewObject)
+        Gui.updateGui()
+        edit = panels[-1]
+        edit.wetting.setText("2 mm")
+        assert edit.accept(), edit.message.text()
+        Gui.updateGui()
+        assert abs(obj.WettingLength.Value - 2.0) < 1e-9
+        assert abs(obj.Shape.optimalBoundingBox(False).ZMin + 2.0) < 1e-3
+        doc.undo()
+        doc.recompute()
+        assert abs(obj.WettingLength.Value - 1.5) < 1e-9
+        print("редактирование и Undo: ок", file=out, flush=True)
+
+        # Отмена создания возвращает выделение
+        Gui.Selection.clearSelection()
+        Gui.Selection.addSelection(core)
+        Gui.Selection.addSelection(leads[0])
+        before_ids = sorted(item.Name for item in Gui.Selection.getSelection())
+        bars[0].actions()[0].trigger()
+        Gui.updateGui()
+        cancel = panels[-1]
+        assert cancel.params, cancel.message.text()
+        cancel.reject()
+        Gui.updateGui()
+        after_ids = sorted(item.Name for item in Gui.Selection.getSelection())
+        assert before_ids == after_ids, (before_ids, after_ids)
+        assert cancel.node is None
+        print("отмена создания и выделение: ок", file=out, flush=True)
+
+        # Экспорт STEP и проверка цветов после импорта
+        obj.ResinColor = (0.80, 0.12, 0.08)
+        doc.recompute()
+        step = work / "gui.step"
+        used = export.export_step(obj, step)
+        print("экспортёр STEP:", used, file=out, flush=True)
+        clean = App.newDocument("GuiStep")
+        try:
+            import Import
+
+            try:
+                import ImportGui
+
+                ImportGui.insert(str(step), clean.Name)
+            except Exception:  # noqa: BLE001
+                Import.insert(str(step), clean.Name)
+            clean.recompute()
+            colors = {}
+            appearances = {}
+            for item in clean.Objects:
+                if item.TypeId == "Part::Feature" and item.ViewObject is not None:
+                    view = item.ViewObject
+                    colors[item.Label] = tuple(round(c, 3) for c in view.ShapeColor)
+                    if hasattr(view, "ShapeAppearance") and view.ShapeAppearance:
+                        appearances[item.Label] = tuple(
+                            round(c, 3) for c in view.ShapeAppearance[0].DiffuseColor[:3]
+                        )
+            print("цвета STEP ShapeColor:", colors, file=out, flush=True)
+            print("цвета STEP ShapeAppearance:", appearances, file=out, flush=True)
+            source = appearances or colors
+            body = source.get("CoatingBody")
+            lead = source.get("Lead1")
+            assert body is not None and lead is not None, (colors, appearances)
+            assert abs(body[0] - 0.80) < 0.03 and abs(body[1] - 0.12) < 0.03, body
+            assert abs(lead[0] - 0.72) < 0.03 and abs(lead[2] - 0.75) < 0.03, lead
+        finally:
+            App.closeDocument(clean.Name)
+        print("цвет STEP: ок", file=out, flush=True)
+    finally:
+        if Gui.Control.activeDialog():
+            Gui.Control.closeDialog()
+        App.closeDocument(doc.Name)
+
+
+def run_tests():
+    with log.open("w", encoding="utf8") as out:
+        try:
+            check(out)
+            print("OK", file=out)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc(file=out)
+    if not App.listDocuments():
+        Gui.getMainWindow().close()
+
+
+QtCore.QTimer.singleShot(1500, run_tests)

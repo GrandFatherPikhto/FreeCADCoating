@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Облить</title>
+  <rect x="10" y="14" width="44" height="18" rx="7" fill="#8c1c13" stroke="#4a0d08" stroke-width="2"/>
+  <path d="M32 32 C24 38 21 43 21 47 C21 53 26 57 32 57 C38 57 43 53 43 47 C43 43 40 38 32 32 Z" fill="#c0392b" stroke="#4a0d08" stroke-width="2"/>
+  <path d="M32 32 C29 39 27 44 27 48 C27 52 29 55 32 57" fill="none" stroke="#f5d6d0" stroke-width="3" stroke-linecap="round"/>
+  <rect x="30" y="6" width="4" height="22" fill="#9aa0a6" stroke="#5f6368" stroke-width="1"/>
+</svg>

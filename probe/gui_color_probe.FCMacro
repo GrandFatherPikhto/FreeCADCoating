@@ -1,0 +1,58 @@
+"""Проверка способа записи цветов в STEP в установленной сборке."""
+
+import os
+import traceback
+from pathlib import Path
+from PySide import QtCore
+import FreeCAD as App
+import FreeCADGui as Gui
+
+root = Path("d:/Projects/Python/FreeCAD/FreeCADCoating")
+out_path = root / "probe" / "out" / "color.txt"
+
+
+def run():
+    out = out_path.open("w", encoding="utf8")
+    try:
+        doc = App.newDocument("ColorProbe")
+        obj = doc.addObject("Part::Feature", "Box")
+        import Part
+
+        obj.Shape = Part.makeBox(2, 3, 4)
+        view = obj.ViewObject
+        out.write("ViewObject props: %s\n" % [p for p in view.PropertiesList if "Color" in p or "Appear" in p or "Material" in p])
+        out.write("App props: %s\n" % [p for p in obj.PropertiesList if "Appear" in p or "Color" in p or "Material" in p])
+        view.ShapeColor = (0.8, 0.12, 0.08)
+        out.write("ShapeColor=%s\n" % (tuple(view.ShapeColor),))
+        if hasattr(view, "ShapeAppearance"):
+            out.write("ShapeAppearance=%s\n" % (view.ShapeAppearance,))
+        import Import
+
+        for legacy in (False, True):
+            App.ParamGet("User parameter:BaseApp/Preferences/Mod/Import").SetBool("ExportLegacy", legacy)
+            path = root / "probe" / "out" / ("probe_legacy_%s.step" % legacy)
+            Import.export([obj], str(path))
+            text = path.read_text(encoding="utf8", errors="replace")
+            out.write("legacy=%s size=%d COLOUR_RGB=%d\n" % (
+                legacy, len(text), text.count("COLOUR_RGB")))
+        if hasattr(view, "ShapeAppearance"):
+            try:
+                material = App.Material()
+                material.DiffuseColor = (0.8, 0.12, 0.08)
+                view.ShapeAppearance = [material]
+                path = root / "probe" / "out" / "probe_appearance.step"
+                Import.export([obj], str(path))
+                text = path.read_text(encoding="utf8", errors="replace")
+                out.write("appearance COLOUR_RGB=%d\n" % text.count("COLOUR_RGB"))
+            except Exception:
+                traceback.print_exc(file=out)
+    except Exception:
+        traceback.print_exc(file=out)
+    finally:
+        out.close()
+        if App.listDocuments():
+            App.closeDocument(App.listDocuments()[0])
+        Gui.getMainWindow().close()
+
+
+QtCore.QTimer.singleShot(1200, run)
