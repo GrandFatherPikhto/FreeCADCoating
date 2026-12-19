@@ -6,3 +6,5 @@ probe/out/
 *.FCStd1
 *.FCBak
 techdocs/
+AGENTS.md
+SPEC.md
